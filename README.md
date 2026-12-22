@@ -1,49 +1,64 @@
 # Central Binomial Identity Search Engine
 
-When do two disjoint triples of indices give exactly the same product of central binomial coefficients?
+Can six different positive integers give two equal products of central binomial coefficients? Write $B(n)=\binom{2n}{n}$. This Python program finds identities of the form
 
-Write $B(n)=\binom{2n}{n}$. [Engine.py](Engine.py) searches for
+$$B(i)B(j)B(k)=B(r)B(s)B(t).$$
 
-$$B(i)B(j)B(k)=B(r)B(s)B(t)$$
+Use it to check a proposed family against every match in a finite range, find examples for a proof, or compare prime-exponent filtering with direct multiplication.
 
-with six distinct indices from 1 through 200. Order within each triple and the order of the two sides do not matter.
+## Run it
 
-## Results at N = 200
+Python 3.9+ with the standard library. From the repository root, including in Termux, run
 
-The current program reports **two matches** after excluding its built-in generator family. Both equalities also pass direct integer multiplication.
-
-| Left indices | Right indices |
-| --- | --- |
-| (17, 33, 175) | (18, 31, 176) |
-| (19, 33, 87) | (20, 31, 88) |
-
-The output label `SPORADIC` means the match falls outside the family encoded in `generator_keys_upto`. Either match could belong to another family. This finite search makes no claim of novelty or completeness beyond 200.
-
-## Reproduce the search
-
-From the repository root, run `python3 Engine.py`. Only the Python standard library is required. The final line should read `DONE. Sporadic nodes: 2`.
-
-To check both identities independently, run this Python snippet.
-
-```python
-from math import comb, prod
-
-def product(indices):
-    return prod(comb(2*n, n) for n in indices)
-
-for left, right in [
-    ((17, 33, 175), (18, 31, 176)),
-    ((19, 33, 87), (20, 31, 88)),
-]:
-    print(left, right, product(left) == product(right))
+```sh
+python3 Engine.py
+python3 Engine.py --limit 50
+python3 Engine.py --shifted --limit 500
 ```
 
-## How the search works
+The limit is the largest allowed index on either side. Each triple is sorted and swapping sides does not create a new match. The default exhaustive search examines all 1,313,400 increasing triples through 200. It stores one entry per triple, so memory grows roughly cubically. Start with 50 on a memory-limited device.
 
-1. Group all 1,313,400 triples by the exponents of 16 selected primes in their products. Equal products must land in the same group.
-2. Skip pairs with shared indices and the built-in family below.
-3. Compare exponents for every prime through 400. All prime factors of the coefficients lie in this range, so agreement proves equality.
+## All five matches through 200
 
-For $c=8a^2+8a+1$, the excluded triples are $(a,2a+2,c)$ and $(a+1,2a,c+1)$. The cases $a=2,3,4$ fit the search range.
+| Left indices | Right indices | Classification |
+| --- | --- | --- |
+| (2, 6, 49) | (3, 4, 50) | generator |
+| (3, 8, 97) | (4, 6, 98) | generator |
+| (4, 10, 161) | (5, 8, 162) | generator |
+| (17, 33, 175) | (18, 31, 176) | other |
+| (19, 33, 87) | (20, 31, 88) | other |
 
-[Engineering projects by Jason Northrup](https://github.com/jason21680-ui/Engineering-Tech-)
+The generator uses $(a,2a+2,c)$ and $(a+1,2a,c+1)$ with $a\ge2$ and $c=8a^2+8a+1$. The label **other** replaces the old “sporadic” label. It only indicates that the pair falls outside this formula. The default output now includes both groups.
+
+## How to check completeness
+
+[Engine.py](Engine.py) groups triples by the summed exponents of 16 primes in their products. Each prime power contributes at most one to the exponent of a central binomial coefficient by Legendre's formula. This bounds each summed exponent by three times the floor of the base-two logarithm of twice the limit. The program allocates enough bits per field to prevent carries.
+
+Equal products must enter the same bucket. Within a bucket every disjoint pair is compared by exact integer multiplication, so a filter collision cannot produce a false match.
+
+[The independent check](crosscheck.py) groups triples directly by their full integer products. It compares the complete set of pairs at 200 with the engine's results. Run it separately from the tests.
+
+```sh
+python3 -m unittest -v
+python3 crosscheck.py
+```
+
+## A faster experiment for one pattern
+
+All five pairs above have the form $(a,b,c)$ and $(a+1,b-2,c+1)$. The adjacent ratio is
+
+$$R(n)=\frac{B(n+1)}{B(n)}=4-\frac{2}{n+1}.$$
+
+Cancelling the products gives $R(a)R(c)=R(b-2)R(b-1)$. Solve for the last index directly.
+
+$$c=\frac{2}{4-R(b-2)R(b-1)/R(a)}-1.$$
+
+The `--shifted` mode scans pairs with $b\ge a+4$, keeps integral solutions with $b<c<N$, and checks each product exactly. This takes a quadratic number of candidate pairs and avoids storing triple buckets.
+
+Through 500 the pattern search returns six generator cases and three others. The additional example first fits at 390.
+
+$$B(87)B(144)B(389)=B(88)B(142)B(390).$$
+
+This is a restricted search above 200. It does not establish that every identity follows this pattern or that any example is new.
+
+[Jason Northrup's engineering portfolio](https://github.com/jason21680-ui/Engineering-Tech-)

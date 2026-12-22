@@ -1,98 +1,110 @@
-import itertools
+"""Exact central binomial product identities on six distinct indices."""
+import argparse
+from fractions import Fraction
+from itertools import combinations
+from math import comb, prod
 
-S = [2,3,5,7,11,13,17,19,23,29,31,37,41,43,47,137]
-N = 200
-P_MAX = 2*N
+ANCHORS = (2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 137)
 
-def primes_upto(n):
-    if n < 2: return []
-    a = bytearray(b"\x01")*(n+1)
-    a[0:2] = b"\x00\x00"
-    for i in range(2, int(n**0.5)+1):
-        if a[i]:
-            a[i*i:n+1:i] = b"\x00"*(((n - i*i)//i)+1)
-    return [i for i in range(n+1) if a[i]]
 
-def vp_C(n,p):
-    if n <= 0 or p > 2*n: return 0
-    s = 0
-    pk = p
-    two = 2*n
-    while pk <= two:
-        s += (two//pk) - 2*(n//pk)
-        pk *= p
-    return s
+def vp_C(n, p):
+    """Exponent of prime p in C(2n,n), by Legendre's formula."""
+    if p < 2:
+        raise ValueError("p must be a prime")
+    exponent = 0
+    power = p
+    while power <= 2*n:
+        exponent += (2*n)//power - 2*(n//power)
+        power *= p
+    return exponent
+
 
 def generator_keys_upto(N):
     keys = set()
     a = 2
     while True:
         c = 8*a*a + 8*a + 1
-        lhs = (a, 2*a+2, c)
-        rhs = (a+1, 2*a, c+1)
-        if max(lhs+rhs) > N: break
-        keys.add(frozenset([frozenset(lhs), frozenset(rhs)]))
+        if c + 1 > N:
+            return keys
+        keys.add(frozenset((frozenset((a, 2*a+2, c)),
+                            frozenset((a+1, 2*a, c+1)))))
         a += 1
-    return keys
 
-P = primes_upto(P_MAX)
-p_index = {p:i for i,p in enumerate(P)}
-anchor_idx = [p_index[p] for p in S]  # assumes all in range
 
-# VP[n][i] = v_{P[i]}(C(n))
-VP = [[0]*len(P) for _ in range(N+1)]
-for n in range(1, N+1):
-    row = VP[n]
-    for i,p in enumerate(P):
-        row[i] = vp_C(n,p)
+def _candidates(limit):
+    # Each exponent is at most floor(log2(2N)). Reserve enough bits
+    # for THREE exponents per field so addition cannot carry across fields.
+    width = (3*((2*limit).bit_length()-1)).bit_length()
+    keys = [sum(vp_C(n, p) << (i*width) for i, p in enumerate(ANCHORS))
+            for n in range(limit+1)]
+    buckets = {}
+    for triple in combinations(range(1, limit+1), 3):
+        i, j, k = triple
+        key = keys[i] + keys[j] + keys[k]
+        previous = buckets.get(key)
+        if previous is None:
+            buckets[key] = triple
+            continue
+        if isinstance(previous, tuple):
+            previous = [previous]
+            buckets[key] = previous
+        for other in previous:
+            if i not in other and j not in other and k not in other:
+                yield other, triple
+        previous.append(triple)
 
-# A[n] = 16D anchor valuation vector for C(n)
-A = [None]*(N+1)
-A[0] = (0,)*len(S)
-for n in range(1, N+1):
-    A[n] = tuple(VP[n][idx] for idx in anchor_idx)
 
-GEN = generator_keys_upto(N)
+def _shifted(limit):
+    # B(n+1)/B(n) = 4 - 2/(n+1). Solve for the last index exactly.
+    def ratio(n):
+        return Fraction(4*n+2, n+1)
 
-def anchor_sum(t):
-    a1,a2,a3 = t
-    v1,v2,v3 = A[a1],A[a2],A[a3]
-    return tuple(v1[i]+v2[i]+v3[i] for i in range(len(S)))
-
-def stage2_ok(lhs,rhs):
-    for i,_p in enumerate(P):
-        if (VP[lhs[0]][i]+VP[lhs[1]][i]+VP[lhs[2]][i] !=
-            VP[rhs[0]][i]+VP[rhs[1]][i]+VP[rhs[2]][i]):
-            return False
-    return True
-
-buckets = {}  # vec -> triple OR list of triples
-for t in itertools.combinations(range(1, N+1), 3):
-    v = anchor_sum(t)
-    prev = buckets.get(v)
-    if prev is None:
-        buckets[v] = t
-    elif isinstance(prev, tuple):
-        buckets[v] = [prev, t]
-    else:
-        prev.append(t)
-
-hits = 0
-for grp in buckets.values():
-    if isinstance(grp, tuple): 
-        continue
-    k = len(grp)
-    for i in range(k):
-        lhs = grp[i]
-        lhs_set = set(lhs)
-        for j in range(i+1, k):
-            rhs = grp[j]
-            if lhs_set & set(rhs): 
+    for a in range(1, limit):
+        for b in range(a+4, limit):
+            gap = 4 - ratio(b-2)*ratio(b-1)/ratio(a)
+            if gap <= 0:
                 continue
-            if frozenset([frozenset(lhs), frozenset(rhs)]) in GEN:
-                continue
-            if stage2_ok(lhs,rhs):
-                hits += 1
-                print("SPORADIC:", lhs, "=", rhs)
+            c = 2/gap - 1
+            if c.denominator == 1 and b < c < limit:
+                yield (a, b, int(c)), (a+1, b-2, int(c)+1)
 
-print("DONE. Sporadic nodes:", hits)
+
+def search(limit=200, *, shifted=False):
+    """Return sorted (left, right, label) matches, including generator cases."""
+    if limit < 1:
+        raise ValueError("limit must be positive")
+    if limit < 6:
+        return []
+    family = generator_keys_upto(limit)
+    values = [comb(2*n, n) for n in range(limit+1)]
+    results = []
+    candidates = _shifted if shifted else _candidates
+    for left, right in candidates(limit):
+        if prod(values[i] for i in left) != prod(values[i] for i in right):
+            continue
+        key = frozenset((frozenset(left), frozenset(right)))
+        label = "generator" if key in family else "other"
+        results.append((left, right, label))
+    return sorted(results)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("-n", "--limit", type=int, default=200,
+                        help="largest index, inclusive (default 200)")
+    parser.add_argument("--shifted", action="store_true",
+                        help="only test the (+1,-2,+1) pattern, not all triples")
+    args = parser.parse_args()
+    if args.limit < 1:
+        parser.error("limit must be positive")
+    mode = "shifted pattern only" if args.shifted else "exhaustive"
+    print(f"N={args.limit} ({mode})")
+    results = search(args.limit, shifted=args.shifted)
+    for left, right, label in results:
+        print(f"{label:9} {left} = {right}")
+    known = sum(label == "generator" for _, _, label in results)
+    print(f"Total: {len(results)} | generator: {known} | other: {len(results)-known}")
+
+
+if __name__ == "__main__":
+    main()
